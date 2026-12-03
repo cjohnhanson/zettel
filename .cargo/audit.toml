@@ -1,0 +1,25 @@
+# Advisories that `cargo audit` reports as warnings and that do not
+# apply to this crate. scripts/prepublish.sh runs the audit with
+# `--deny warnings`, so each entry here needs a reason. A new advisory
+# ID against the same crate still fails the audit.
+[advisories]
+ignore = [
+    # heapless 0.8 comes in through gix-hash -> faster-hex 0.10.1.
+    # faster-hex imports heapless only under cfg(not(feature = "alloc")),
+    # and gix-hash turns on its std feature, which turns on alloc. The
+    # crate compiles and none of its code is used.
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+    # humantime is unmaintained. Only trycmd, a dev-dependency, uses
+    # it, so no shipped binary contains it.
+    "RUSTSEC-2026-0542",
+    # chrono is unmaintained, with no known vulnerability.
+    "RUSTSEC-2026-0543",
+]
