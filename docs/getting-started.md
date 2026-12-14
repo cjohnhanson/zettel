@@ -20,7 +20,7 @@ Check the binary:
 
 ```console
 $ zettel --version
-zettel 0.3.1
+zettel 0.4.0
 
 ```
 

@@ -21,7 +21,7 @@ In a terminal at the project root, check that the command is available:
 
 ```console
 $ zettel --version
-zettel 0.3.1
+zettel 0.4.0
 
 ```
 
