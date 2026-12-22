@@ -349,7 +349,7 @@ impl Repo {
         // reviewed. Refuse it at the point of writing.
         crate::provenance::resolve_spans(fm.provenance.as_deref(), body)?;
         crate::provenance::refuse_authored_stamps(body)?;
-        let content = note::serialize_note(&fm, body);
+        let content = note::serialize_note(&fm, body)?;
         self.write_note_file(&note_path, &content)
     }
 
@@ -533,7 +533,7 @@ impl Repo {
 
         crate::provenance::resolve_spans(fm.provenance.as_deref(), &body)?;
         note::update_timestamp(&mut fm);
-        let new_content = note::serialize_note(&fm, &body);
+        let new_content = note::serialize_note(&fm, &body)?;
         self.write_note_file(&note_path, &new_content)?;
         Ok(())
     }
@@ -825,7 +825,7 @@ impl Repo {
             stamp_default(d);
             fm.provenance = Some(d.to_string());
             note::update_timestamp(&mut fm);
-            self.write_note_file(&note_path, &note::serialize_note(&fm, &body))?;
+            self.write_note_file(&note_path, &note::serialize_note(&fm, &body)?)?;
             return Ok(1);
         }
 
@@ -875,7 +875,7 @@ impl Repo {
             }
             let new_body = mdstore::provenance::render_spans(&raw);
             note::update_timestamp(&mut fm);
-            self.write_note_file(&note_path, &note::serialize_note(&fm, &new_body))?;
+            self.write_note_file(&note_path, &note::serialize_note(&fm, &new_body)?)?;
         }
         Ok(stamped)
     }
@@ -908,7 +908,7 @@ impl Repo {
             } else {
                 MigrateAction::RemovedStatus
             };
-            self.write_note_file(&path, &note::serialize_note(&fm, &body))?;
+            self.write_note_file(&path, &note::serialize_note(&fm, &body)?)?;
             changes.push((id, action));
         }
         Ok(changes)
@@ -1474,5 +1474,43 @@ mod tests {
         let root = Utf8PathBuf::try_from(base.join("store")).unwrap();
         let repo = Repo::open(&root).unwrap();
         (base, repo)
+    }
+}
+
+#[cfg(test)]
+mod unwritable_frontmatter_tests {
+    use super::*;
+
+    /// `owner: {{ name }}` parses as a mapping whose key is a mapping.
+    /// The YAML writer refuses such a key, and the old writer panicked.
+    const HAND_EDITED: &str = "---\ntitle: Real\nowner: {{ name }}\n---\n\nbody\n";
+
+    fn store(tag: &str) -> (std::path::PathBuf, Repo) {
+        let base =
+            std::env::temp_dir().join(format!("zettel-unwritable-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".zettel")).unwrap();
+        std::fs::write(base.join("zettel.yml"), "zettel_dir: .zettel\n").unwrap();
+        std::fs::write(base.join(".zettel/aaaa-real.md"), HAND_EDITED).unwrap();
+        let root = Utf8PathBuf::try_from(base.clone()).unwrap();
+        let repo = Repo::open(&root).unwrap();
+        (base, repo)
+    }
+
+    #[test]
+    fn edit_refuses_and_keeps_the_file() {
+        let (base, repo) = store("edit");
+        let opts = EditNoteOptions {
+            append: Some("more"),
+            ..Default::default()
+        };
+        let err = repo
+            .edit_note("aaaa", opts)
+            .expect_err("the edit must be refused");
+        assert!(matches!(err, Error::FrontmatterUnwritable { .. }), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(base.join(".zettel/aaaa-real.md")).unwrap(),
+            HAND_EDITED
+        );
     }
 }

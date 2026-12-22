@@ -578,7 +578,7 @@ impl KeyedBatch<'_> {
         }
         fm.extra.insert(RECORD_KEY.into(), state.to_yaml());
         let repo = self.batch.repo;
-        repo.write_note_file(&repo.note_path(&id), &note::serialize_note(&fm, body))?;
+        repo.write_note_file(&repo.note_path(&id), &note::serialize_note(&fm, body)?)?;
         self.entries.insert(
             value.to_string(),
             Entry::One {
@@ -651,7 +651,7 @@ impl KeyedBatch<'_> {
             crate::provenance::resolve_spans(fm.provenance.as_deref(), &body)?;
             fm.extra.insert(RECORD_KEY.into(), state.to_yaml());
             note::update_timestamp(&mut fm);
-            repo.write_note_file(&path, &note::serialize_note(&fm, &body))?;
+            repo.write_note_file(&path, &note::serialize_note(&fm, &body)?)?;
             self.entries.insert(
                 value.to_string(),
                 Entry::One {
