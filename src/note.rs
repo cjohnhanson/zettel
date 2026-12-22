@@ -68,9 +68,10 @@ pub fn parse_note(content: &str) -> crate::error::Result<(NoteFrontmatter, Strin
 /// bad file broke repo-wide commands. Unknown frontmatter keys survive
 /// through the `extra` map.
 ///
-/// A value the YAML writer cannot emit is an error, so the caller keeps
-/// the file on disk as it was.
-pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> crate::error::Result<String> {
+/// A value the YAML writer cannot emit returns the writer's reason, so
+/// the caller keeps the file on disk as it was. `Repo::write_note`
+/// names the note in the error.
+pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> Result<String, String> {
     let now = format!("{}", Utc::now().format("%Y-%m-%dT%H:%M:%SZ"));
     let filled = NoteFrontmatter {
         title: fm.title.clone(),
@@ -85,9 +86,7 @@ pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> crate::error::Result<
         frontmatter: filled,
         body: body.to_string(),
     };
-    mdstore::document::serialize(&doc).map_err(|e| crate::error::Error::FrontmatterUnwritable {
-        reason: e.to_string(),
-    })
+    mdstore::document::serialize(&doc).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

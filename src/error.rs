@@ -68,9 +68,9 @@ pub enum Error {
     /// The front matter holds a value the YAML writer refuses, such as
     /// `owner: {{ name }}`, which parses as a mapping used as a key.
     #[error(
-        "can't save the note's frontmatter: {reason}. Edit the frontmatter value by hand in the note file and try again."
+        "note '{path}' is unchanged: a frontmatter value cannot be saved ({reason}). Quote or correct the value, then run again."
     )]
-    FrontmatterUnwritable { reason: String },
+    FrontmatterUnwritable { path: String, reason: String },
 
     #[error("{0}")]
     Io(#[from] std::io::Error),

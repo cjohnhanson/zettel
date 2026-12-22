@@ -578,7 +578,7 @@ impl KeyedBatch<'_> {
         }
         fm.extra.insert(RECORD_KEY.into(), state.to_yaml());
         let repo = self.batch.repo;
-        repo.write_note_file(&repo.note_path(&id), &note::serialize_note(&fm, body)?)?;
+        repo.write_note(&repo.note_path(&id), &fm, body)?;
         self.entries.insert(
             value.to_string(),
             Entry::One {
@@ -651,7 +651,7 @@ impl KeyedBatch<'_> {
             crate::provenance::resolve_spans(fm.provenance.as_deref(), &body)?;
             fm.extra.insert(RECORD_KEY.into(), state.to_yaml());
             note::update_timestamp(&mut fm);
-            repo.write_note_file(&path, &note::serialize_note(&fm, &body)?)?;
+            repo.write_note(&path, &fm, &body)?;
             self.entries.insert(
                 value.to_string(),
                 Entry::One {
@@ -1612,6 +1612,24 @@ mod tests {
         );
         let updated = s.repo.find_note(&id).unwrap().frontmatter.updated;
         assert_ne!(updated.as_deref(), Some(old), "the timestamp did not move");
+    }
+
+    /// A hand edit left a value the YAML writer refuses. The update is
+    /// refused and the note keeps its text.
+    #[test]
+    fn an_update_of_an_unwritable_note_refuses_and_keeps_the_file() {
+        let s = Store::new("unwritable");
+        let id = id_of(&upsert_once(&s, record("u", "Title", "text"))).to_string();
+        let edited = s
+            .text(&id)
+            .replacen("title:", "owner: {{ name }}\ntitle:", 1);
+        std::fs::write(s.path(&id), &edited).unwrap();
+        let mut batch = s.repo.keyed_batch("url").unwrap();
+        let err = batch
+            .upsert(record("u", "Title", "new text"))
+            .expect_err("the update must be refused");
+        assert!(matches!(err, Error::FrontmatterUnwritable { .. }), "{err}");
+        assert_eq!(s.text(&id), edited);
     }
 
     #[test]

@@ -183,6 +183,23 @@ impl Repo {
             .map_err(crate::provenance::from_mdstore)
     }
 
+    /// Serialize a note and write it. Front matter the YAML writer
+    /// cannot emit is refused with the note's path, and nothing is
+    /// written, so the file on disk stays as it was.
+    pub(crate) fn write_note(
+        &self,
+        path: &Utf8Path,
+        fm: &note::NoteFrontmatter,
+        body: &str,
+    ) -> Result<()> {
+        let contents =
+            note::serialize_note(fm, body).map_err(|reason| Error::FrontmatterUnwritable {
+                path: path.to_string(),
+                reason,
+            })?;
+        self.write_note_file(path, &contents)
+    }
+
     /// The name of a path inside the note directory.
     ///
     /// Every caller builds its path by joining onto the note
@@ -349,8 +366,7 @@ impl Repo {
         // reviewed. Refuse it at the point of writing.
         crate::provenance::resolve_spans(fm.provenance.as_deref(), body)?;
         crate::provenance::refuse_authored_stamps(body)?;
-        let content = note::serialize_note(&fm, body)?;
-        self.write_note_file(&note_path, &content)
+        self.write_note(&note_path, &fm, body)
     }
 
     pub fn list_notes(&self, filter: &ListNotesFilter<'_>) -> Result<Vec<Note>> {
@@ -533,9 +549,7 @@ impl Repo {
 
         crate::provenance::resolve_spans(fm.provenance.as_deref(), &body)?;
         note::update_timestamp(&mut fm);
-        let new_content = note::serialize_note(&fm, &body)?;
-        self.write_note_file(&note_path, &new_content)?;
-        Ok(())
+        self.write_note(&note_path, &fm, &body)
     }
 
     pub fn delete_note(&self, id: &str) -> Result<()> {
@@ -825,7 +839,7 @@ impl Repo {
             stamp_default(d);
             fm.provenance = Some(d.to_string());
             note::update_timestamp(&mut fm);
-            self.write_note_file(&note_path, &note::serialize_note(&fm, &body)?)?;
+            self.write_note(&note_path, &fm, &body)?;
             return Ok(1);
         }
 
@@ -875,7 +889,7 @@ impl Repo {
             }
             let new_body = mdstore::provenance::render_spans(&raw);
             note::update_timestamp(&mut fm);
-            self.write_note_file(&note_path, &note::serialize_note(&fm, &new_body)?)?;
+            self.write_note(&note_path, &fm, &new_body)?;
         }
         Ok(stamped)
     }
@@ -908,7 +922,7 @@ impl Repo {
             } else {
                 MigrateAction::RemovedStatus
             };
-            self.write_note_file(&path, &note::serialize_note(&fm, &body)?)?;
+            self.write_note(&path, &fm, &body)?;
             changes.push((id, action));
         }
         Ok(changes)
@@ -1512,5 +1526,52 @@ mod unwritable_frontmatter_tests {
             std::fs::read_to_string(base.join(".zettel/aaaa-real.md")).unwrap(),
             HAND_EDITED
         );
+    }
+
+    /// The refusal names the file, so a command that walks every note
+    /// says which one to fix.
+    #[test]
+    fn the_refusal_names_the_note_file() {
+        let (_base, repo) = store("names");
+        let opts = EditNoteOptions {
+            append: Some("more"),
+            ..Default::default()
+        };
+        let err = repo.edit_note("aaaa", opts).unwrap_err();
+        assert!(err.to_string().contains("aaaa-real.md"), "{err}");
+    }
+
+    /// Replace the hand-edited note with `content`, run `op`, and
+    /// check that the write was refused and the file is unchanged.
+    fn refuses_and_keeps(tag: &str, content: &str, op: impl FnOnce(&Repo) -> Result<()>) {
+        let (base, repo) = store(tag);
+        let file = base.join(".zettel/aaaa-real.md");
+        std::fs::write(&file, content).unwrap();
+        let err = op(&repo).expect_err("the write must be refused");
+        assert!(matches!(err, Error::FrontmatterUnwritable { .. }), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+    }
+
+    #[test]
+    fn approving_one_span_refuses_and_keeps_the_file() {
+        let content =
+            "---\ntitle: Real\nprovenance: agent:summary\nowner: {{ name }}\n---\n\na claim\n";
+        refuses_and_keeps("approve1", content, |repo| {
+            repo.approve_spans("aaaa", Some(&[1]), None).map(|_| ())
+        });
+    }
+
+    #[test]
+    fn approving_an_empty_body_refuses_and_keeps_the_file() {
+        let content = "---\ntitle: Real\nprovenance: agent:summary\nowner: {{ name }}\n---\n";
+        refuses_and_keeps("approveall", content, |repo| {
+            repo.approve_spans("aaaa", None, None).map(|_| ())
+        });
+    }
+
+    #[test]
+    fn migrate_refuses_and_keeps_the_file() {
+        let content = "---\ntitle: Real\nstatus: permanent\nowner: {{ name }}\n---\n\nbody\n";
+        refuses_and_keeps("migrate", content, |repo| repo.migrate().map(|_| ()));
     }
 }
