@@ -65,6 +65,13 @@ pub enum Error {
     #[error("note '{id}' cannot be read: {reason}. Fix or remove the note, then run again")]
     UnreadableNote { id: String, reason: String },
 
+    /// The front matter holds a value the YAML writer refuses, such as
+    /// `owner: {{ name }}`, which parses as a mapping used as a key.
+    #[error(
+        "note '{path}' is unchanged: a frontmatter value cannot be saved ({reason}). Quote or correct the value, then run again."
+    )]
+    FrontmatterUnwritable { path: String, reason: String },
+
     #[error("{0}")]
     Io(#[from] std::io::Error),
 

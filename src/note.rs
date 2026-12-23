@@ -67,7 +67,11 @@ pub fn parse_note(content: &str) -> crate::error::Result<(NoteFrontmatter, Strin
 /// hand-rolled writer produced a file that no longer parsed, and one
 /// bad file broke repo-wide commands. Unknown frontmatter keys survive
 /// through the `extra` map.
-pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> String {
+///
+/// A value the YAML writer cannot emit returns the writer's reason, so
+/// the caller keeps the file on disk as it was. `Repo::write_note`
+/// names the note in the error.
+pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> Result<String, String> {
     let now = format!("{}", Utc::now().format("%Y-%m-%dT%H:%M:%SZ"));
     let filled = NoteFrontmatter {
         title: fm.title.clone(),
@@ -82,7 +86,7 @@ pub fn serialize_note(fm: &NoteFrontmatter, body: &str) -> String {
         frontmatter: filled,
         body: body.to_string(),
     };
-    mdstore::document::serialize(&doc).expect("frontmatter serialization must not fail")
+    mdstore::document::serialize(&doc).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -90,7 +94,7 @@ mod serialize_tests {
     use super::*;
 
     fn round_trip(fm: &NoteFrontmatter, body: &str) -> (NoteFrontmatter, String) {
-        let text = serialize_note(fm, body);
+        let text = serialize_note(fm, body).unwrap();
         parse_note(&text).expect("a serialized note must parse back")
     }
 
@@ -117,7 +121,7 @@ mod serialize_tests {
     #[test]
     fn missing_provenance_stays_absent_after_an_edit() {
         let fm = new_frontmatter("t");
-        let text = serialize_note(&fm, "body");
+        let text = serialize_note(&fm, "body").unwrap();
         assert!(
             !text.contains("provenance"),
             "no provenance key when unknown"
