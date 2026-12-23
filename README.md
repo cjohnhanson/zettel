@@ -46,7 +46,7 @@ npx @cjohnhanson/zttl read
 
 zettel is written in Rust, so you need a [Rust
 installation](https://www.rust-lang.org/) to compile it. zettel compiles
-with Rust 1.88 or newer. A C compiler is needed as well, which
+with Rust 1.89 or newer. A C compiler is needed as well, which
 `aws-lc-sys` uses for its cryptography.
 
 To build zettel:
