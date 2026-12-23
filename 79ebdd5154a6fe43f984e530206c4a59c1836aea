@@ -1,0 +1,5 @@
+signoff[review-tests] PASS 79ebdd5 not applicable to code: the diff adds three issue files under .tisket only; reproductions ran with a temporary HOME and a literal --root
+signoff[review-docs] PASS 79ebdd5 read all three issues: each states the problem first, gives steps and a testable acceptance list, and a diff grep finds no employer name, home path, session link or assistant credit; minor: lcw7 cites resolve_id at src/repo.rs:242, now at 259
+signoff[review-code] PASS 79ebdd5 checked each issue against origin/main 0c9185a: Batch::create and bounded_slug still accept an empty slug, resolve_id still falls through to NoteNotFound on two slug matches, and the zettel binary reproduced ver 1.10 written as 1.1, notes named <prefix>-.md, and note show s reporting not found; tisket check reports no problems
+signoff[review-deps] PASS 79ebdd5 not applicable: no manifest, lockfile or dependency change; the diff adds only markdown issue files under .tisket
+signoff[review-usability] PASS 79ebdd5 not applicable to behavior: no program change; each issue names the command, the observed result and the expected result for a reader who did not see the review
