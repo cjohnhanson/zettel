@@ -14,10 +14,16 @@
 //!
 //! # What a caller must know
 //!
-//! 1. **One writer.** The batch reads the store once, when it opens.
-//!    It assumes that it is the only writer until it is dropped. A
-//!    write replaces the file at its path. A note that another process
-//!    writes under the same id during the run is lost.
+//! 1. **Edits through zettel are not lost to a race.** Each upsert
+//!    holds the store's write lock from read to write. Edits made with
+//!    `note edit` and
+//!    approvals made with `note review` use the same lock and are kept.
+//!    The batch reads every note when it opens and maps each key value
+//!    to a note id. A note that another writer creates after that is
+//!    absent from the index. An upsert with the same key value creates
+//!    a second note. Text editors and scripts that write note files
+//!    without zettel take no lock. Their changes can still be lost if
+//!    they land between an upsert's read and write.
 //! 2. **Key values match byte for byte.** Normalize them before the
 //!    upsert. Two spellings of one URL are two records.
 //! 3. **A deleted note comes back.** When a person deletes a loaded
@@ -325,10 +331,11 @@ enum Entry {
 /// A batch that finds notes by one frontmatter key and upserts records
 /// against it. Open one with [`Repo::keyed_batch`].
 ///
-/// The batch reads the store once, when it opens, and assumes it is
-/// the only writer until it is dropped. See the [module
-/// documentation](self) for what that means and what a loaded note
-/// carries.
+/// The batch indexes keys when it opens. Upserts keep edits made
+/// through zettel, but can create a second note for a key if another
+/// writer added a note after the batch opened. Changes made directly
+/// to note files can still be lost. See the [module documentation](self)
+/// for what that means and what a loaded note carries.
 pub struct KeyedBatch<'a> {
     batch: Batch<'a>,
     key: String,
@@ -342,8 +349,10 @@ impl Repo {
     /// not parse fails the open and is named: skipping it would let the
     /// next upsert of its record write a second note for one key.
     ///
-    /// The batch assumes it is the only writer to the store until it
-    /// is dropped.
+    /// Upserts keep edits made through zettel. The batch does not index
+    /// notes that other writers create after it opens, so an upsert with
+    /// the same key value creates a second note. Changes made directly to
+    /// note files can still be lost between an upsert's read and write.
     pub fn keyed_batch(&self, key: &str) -> Result<KeyedBatch<'_>> {
         check_field_name(key)?;
         let stems = self.note_stems()?;
@@ -485,6 +494,9 @@ impl KeyedBatch<'_> {
         let content = digest(&serde_json::json!([record.provenance, body]));
         let meta = self.meta_digest(&record)?;
 
+        // One upsert at a time holds the store lock, from its read of
+        // the note to its write, as the other write methods do.
+        let _lock = self.batch.repo.lock()?;
         match self.entries.get(&value) {
             None => self.create(&record, &value, content, meta),
             Some(Entry::Duplicate(ids)) => Err(Error::DuplicateKey {

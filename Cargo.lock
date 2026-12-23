@@ -699,7 +699,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_mangen",
- "mdstore-core",
+ "mdstore-core 0.5.0",
  "miette",
  "owo-colors",
  "pulldown-cmark",
@@ -2385,6 +2385,24 @@ name = "mdstore-core"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "448054068e5a916b14a7366e40dcc27e02c648db62231a5d89fff93eb3222f9d"
+dependencies = [
+ "cap-std",
+ "gix",
+ "gix-odb",
+ "gix-pack",
+ "nix",
+ "rand",
+ "reqwest",
+ "serde",
+ "thiserror",
+ "url",
+ "yaml_serde",
+]
+
+[[package]]
+name = "mdstore-core"
+version = "0.6.1"
+source = "git+https://github.com/cjohnhanson/mdstore?rev=9d75b12a8588ea42262f840238f9d223e311c086#9d75b12a8588ea42262f840238f9d223e311c086"
 dependencies = [
  "cap-std",
  "gix",
@@ -4295,7 +4313,7 @@ dependencies = [
  "clap_complete",
  "clap_mangen",
  "diataxis",
- "mdstore-core",
+ "mdstore-core 0.6.1",
  "regex",
  "rmcp",
  "serde",

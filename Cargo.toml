@@ -4,11 +4,12 @@
 name = "zttl"
 version = "0.3.1"
 edition = "2024"
-# 1.88, read from the graph rather than from the edition. Edition 2024
-# needs 1.85, and that floor is too low here: a locked dependency asks
-# for 1.88 itself. A floor that is too low is worse than none, because a
-# consumer takes it and meets an error from inside the crate anyway.
-rust-version = "1.88"
+# 1.89, read from the graph rather than from the edition. Edition 2024
+# needs 1.85, and that floor is too low here: mdstore-core asks for 1.89
+# for std::fs::File::lock. A floor that is too low is worse than none,
+# because a consumer takes it and meets an error from inside the crate
+# anyway.
+rust-version = "1.89"
 description = "Zettelkasten note management on frontmattered markdown"
 license = "MIT"
 repository = "https://github.com/cjohnhanson/zettel"
@@ -72,7 +73,10 @@ camino = { version = "1", features = ["serde1"] }
 clap = { version = "4", features = ["derive", "env", "unicode", "wrap_help"] }
 clap_complete = "4"
 clap_mangen = "0.2"
-mdstore = { version = "0.5", package = "mdstore-core", features = ["mcp"] }
+# Pinned to the commit that adds StoreDir::lock until mdstore-core 0.6.2
+# is on crates.io. `cargo publish` refuses a git dependency, so this
+# line becomes `version = "0.6.2"` before the next release.
+mdstore = { git = "https://github.com/cjohnhanson/mdstore", rev = "9d75b12a8588ea42262f840238f9d223e311c086", package = "mdstore-core", features = ["mcp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 yaml_serde = "0.10"

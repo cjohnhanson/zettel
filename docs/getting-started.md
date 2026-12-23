@@ -8,7 +8,7 @@ type: tutorial
 
 Create a small store of linked notes with explicit provenance. A store is a directory that holds `zettel.yml`. The notes in this exercise describe Zettel itself. You can inspect every claim before using it in another session.
 
-You need git, a bash or zsh terminal, and Zettel. Install it with Cargo if you have Rust 1.88 or newer and a C compiler:
+You need git, a bash or zsh terminal, and Zettel. Install it with Cargo if you have Rust 1.89 or newer and a C compiler:
 
 ```sh
 cargo install --locked zttl

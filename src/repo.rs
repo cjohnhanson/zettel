@@ -158,6 +158,18 @@ impl Repo {
         self.notes()
     }
 
+    /// Take the store's write lock. Each public method that reads a
+    /// note and writes it back holds the lock from the read to the
+    /// write, so a parallel writer cannot write over a change it never
+    /// read. Such a method takes it once, at its start, and calls only
+    /// helpers that do not take it again. The lock needs the note
+    /// directory, so taking it creates that directory.
+    pub(crate) fn lock(&self) -> Result<mdstore::confined::StoreLock> {
+        self.notes_mut()?
+            .lock()
+            .map_err(crate::provenance::from_mdstore)
+    }
+
     /// Read one note through the handle.
     ///
     /// The caller passes the path it already built, and the name is
@@ -334,6 +346,7 @@ impl Repo {
     /// whose records carry a key, such as a URL, use
     /// [`Repo::keyed_batch`]. It lists the store once for the whole run.
     pub fn create_note(&self, title: &str, opts: CreateNoteOptions) -> Result<String> {
+        let _lock = self.lock()?;
         crate::batch::Batch::open(self)?.create(title, opts)
     }
 
@@ -448,6 +461,7 @@ impl Repo {
     }
 
     pub fn edit_note(&self, id: &str, opts: EditNoteOptions<'_>) -> Result<()> {
+        let _lock = self.lock()?;
         let n = self.find_note(id)?;
         let dir = self.zettel_dir();
         let note_path = dir.join(format!("{}.md", n.id));
@@ -553,6 +567,7 @@ impl Repo {
     }
 
     pub fn delete_note(&self, id: &str) -> Result<()> {
+        let _lock = self.lock()?;
         let resolved = self.resolve_id(id)?;
         let name = format!("{resolved}.md");
         if !self.notes().is_ok_and(|n| n.is_document(&name)) {
@@ -759,6 +774,7 @@ impl Repo {
         spans: Option<&[usize]>,
         reviewer: Option<&str>,
     ) -> Result<usize> {
+        let _lock = self.lock()?;
         let n = self.find_note(id)?;
         let note_path = self.zettel_dir().join(format!("{}.md", n.id));
         let content = self.read_note_file(&note_path)?;
@@ -900,6 +916,7 @@ impl Repo {
     /// `provenance: human` (a permanent note was rewritten by its author);
     /// the status key is removed either way. A second run changes nothing.
     pub fn migrate(&self) -> Result<Vec<(String, MigrateAction)>> {
+        let _lock = self.lock()?;
         let dir = self.zettel_dir();
         let mut changes = Vec::new();
         let status_key = yaml_serde::Value::String("status".into());
@@ -1573,5 +1590,283 @@ mod unwritable_frontmatter_tests {
     fn migrate_refuses_and_keeps_the_file() {
         let content = "---\ntitle: Real\nstatus: permanent\nowner: {{ name }}\n---\n\nbody\n";
         refuses_and_keeps("migrate", content, |repo| repo.migrate().map(|_| ()));
+    }
+}
+
+#[cfg(test)]
+mod parallel_write_tests {
+    use super::*;
+
+    /// Two writers, each with its own store handle as two processes
+    /// would have, append to one note at once. Without one lock around
+    /// each read-modify-write, a write based on a stale read drops the
+    /// other writer's text.
+    #[test]
+    fn parallel_appends_lose_no_text() {
+        let base = std::env::temp_dir().join(format!("zettel-parallel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".zettel")).unwrap();
+        std::fs::write(base.join("zettel.yml"), "zettel_dir: .zettel\n").unwrap();
+        std::fs::write(
+            base.join(".zettel/aaaa-shared.md"),
+            "---\ntitle: Shared\n---\n\nbody\n",
+        )
+        .unwrap();
+        let root = Utf8PathBuf::try_from(base.clone()).unwrap();
+
+        let writers: Vec<_> = (0..2)
+            .map(|w| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let repo = Repo::open(&root).unwrap();
+                    for i in 0..40 {
+                        let text = format!("zzw{w}x{i}q");
+                        let opts = EditNoteOptions {
+                            append: Some(&text),
+                            ..Default::default()
+                        };
+                        repo.edit_note("aaaa", opts).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+
+        let body = Repo::open(&root).unwrap().find_note("aaaa").unwrap().body;
+        assert_eq!(body.matches("zzw").count(), 80, "{body}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A store with one agent-written note, aaaa, under the temp dir.
+    fn store(tag: &str) -> (std::path::PathBuf, Utf8PathBuf) {
+        let base = std::env::temp_dir().join(format!("zettel-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".zettel")).unwrap();
+        std::fs::write(base.join("zettel.yml"), "zettel_dir: .zettel\n").unwrap();
+        std::fs::write(
+            base.join(".zettel/aaaa-shared.md"),
+            "---\ntitle: Shared\nprovenance: agent:summary\n---\n\nbody\n",
+        )
+        .unwrap();
+        let root = Utf8PathBuf::try_from(base.clone()).unwrap();
+        (base, root)
+    }
+
+    /// Append `zzw{i}q` to aaaa, 40 times, through edit_note.
+    fn append_forty(root: &Utf8PathBuf, retag: bool) {
+        let repo = Repo::open(root).unwrap();
+        for i in 0..40 {
+            let text = format!("zzw{i}q");
+            let spec = if i % 2 == 0 {
+                "agent:index"
+            } else {
+                "agent:summary"
+            };
+            let opts = EditNoteOptions {
+                append: Some(&text),
+                provenance: retag.then_some(spec),
+                ..Default::default()
+            };
+            repo.edit_note("aaaa", opts).unwrap();
+        }
+    }
+
+    /// Two writers create the same 30 titles at once. A create refuses
+    /// a title whose note exists, so for each title one create succeeds
+    /// and the other is refused. Without the lock, both can see no note
+    /// and both write, the second over the first.
+    #[test]
+    fn parallel_creates_of_one_title_make_one_note() {
+        let (base, root) = store("creates");
+        let writers: Vec<_> = (0..2)
+            .map(|_| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let repo = Repo::open(&root).unwrap();
+                    let mut created = 0;
+                    for i in 0..30 {
+                        match repo.create_note(&format!("Title {i}"), CreateNoteOptions::default())
+                        {
+                            Ok(_) => created += 1,
+                            Err(Error::NoteAlreadyExists(_)) => {}
+                            Err(e) => panic!("{e:?}"),
+                        }
+                    }
+                    created
+                })
+            })
+            .collect();
+        let created: usize = writers.into_iter().map(|w| w.join().unwrap()).sum();
+        assert_eq!(created, 30, "one create per title succeeds");
+        let notes = std::fs::read_dir(base.join(".zettel")).unwrap().count();
+        assert_eq!(notes, 31, "30 new notes and aaaa");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// approve_spans beside edit_note: every appended line survives the
+    /// review stamps. Each edit changes the qualifier, so each approve
+    /// has an unreviewed default to stamp and writes the note.
+    #[test]
+    fn parallel_approvals_lose_no_appended_text() {
+        let (base, root) = store("approve");
+        let r1 = root.clone();
+        let editor = std::thread::spawn(move || append_forty(&r1, true));
+        let r2 = root.clone();
+        let reviewer = std::thread::spawn(move || {
+            let repo = Repo::open(&r2).unwrap();
+            for _ in 0..40 {
+                repo.approve_spans("aaaa", None, None).unwrap();
+            }
+        });
+        editor.join().unwrap();
+        reviewer.join().unwrap();
+        let body = Repo::open(&root).unwrap().find_note("aaaa").unwrap().body;
+        assert_eq!(body.matches("zzw").count(), 40, "{body}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A keyed batch upserting one loaded note beside edit_note: every
+    /// appended line survives the loader's updates.
+    #[test]
+    fn a_keyed_batch_beside_an_edit_loses_no_text() {
+        let (base, root) = store("keyed");
+        let rec = |t: usize| {
+            let mut fields = yaml_serde::Mapping::new();
+            fields.insert("url".into(), "https://example.com/a".into());
+            crate::batch::NoteRecord {
+                title: format!("Title {t}"),
+                body: "body".into(),
+                provenance: None,
+                tags: vec![],
+                links: vec![],
+                fields,
+            }
+        };
+        let id = {
+            let repo = Repo::open(&root).unwrap();
+            let mut b = repo.keyed_batch("url").unwrap();
+            match b.upsert(rec(0)).unwrap() {
+                crate::batch::Upserted::Created(id) => id,
+                other => panic!("{other:?}"),
+            }
+        };
+        let r1 = root.clone();
+        let loader = std::thread::spawn(move || {
+            let repo = Repo::open(&r1).unwrap();
+            let mut b = repo.keyed_batch("url").unwrap();
+            for t in 1..400 {
+                b.upsert(rec(t)).unwrap();
+            }
+        });
+        let r2 = root.clone();
+        let id2 = id.clone();
+        let editor = std::thread::spawn(move || {
+            let repo = Repo::open(&r2).unwrap();
+            for i in 0..40 {
+                let text = format!("zzw{i}q");
+                let opts = EditNoteOptions {
+                    append: Some(&text),
+                    ..Default::default()
+                };
+                repo.edit_note(&id2, opts).unwrap();
+            }
+        });
+        loader.join().unwrap();
+        editor.join().unwrap();
+        let body = Repo::open(&root).unwrap().find_note(&id).unwrap().body;
+        assert_eq!(body.matches("zzw").count(), 40, "{body}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// migrate beside edit_note on notes that still carry a status key:
+    /// migrate reads and rewrites each one, so every appended line must
+    /// survive it. Sixty rounds of twenty notes, started together.
+    #[test]
+    fn parallel_migrate_and_edits_lose_no_text() {
+        let (base, root) = store("migrate");
+        let mut lost = 0usize;
+        for r in 0..60u32 {
+            let ids: Vec<String> = (0..20u32)
+                .map(|i| format!("{:04x}-n{r}x{i}", r * 32 + i + 1))
+                .collect();
+            for id in &ids {
+                std::fs::write(
+                    base.join(format!(".zettel/{id}.md")),
+                    "---\ntitle: N\nstatus: draft\n---\n\nbody\n",
+                )
+                .unwrap();
+            }
+            let bar = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let (r1, b1) = (root.clone(), bar.clone());
+            let migrator = std::thread::spawn(move || {
+                let repo = Repo::open(&r1).unwrap();
+                b1.wait();
+                repo.migrate().unwrap();
+            });
+            let (r2, b2, ids2) = (root.clone(), bar, ids.clone());
+            let editor = std::thread::spawn(move || {
+                let repo = Repo::open(&r2).unwrap();
+                b2.wait();
+                for id in &ids2 {
+                    let opts = EditNoteOptions {
+                        append: Some("zzwq"),
+                        ..Default::default()
+                    };
+                    repo.edit_note(id, opts).unwrap();
+                }
+            });
+            migrator.join().unwrap();
+            editor.join().unwrap();
+            let repo = Repo::open(&root).unwrap();
+            lost += ids
+                .iter()
+                .filter(|id| !repo.find_note(id).unwrap().body.contains("zzwq"))
+                .count();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(lost, 0, "appends lost to migrate");
+    }
+
+    /// delete_note beside edit_note: when both report success, the note
+    /// stays deleted. Without the lock, an edit that read the note before
+    /// the delete writes it back after.
+    #[test]
+    fn parallel_delete_and_edit_leave_the_note_deleted() {
+        let (base, root) = store("delete");
+        let mut back = 0usize;
+        for r in 0..300u32 {
+            let id = format!("{:04x}-d{r}", r + 1);
+            std::fs::write(
+                base.join(format!(".zettel/{id}.md")),
+                "---\ntitle: D\n---\n\nbody\n",
+            )
+            .unwrap();
+            let bar = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let (r1, b1, i1) = (root.clone(), bar.clone(), id.clone());
+            let deleter = std::thread::spawn(move || {
+                let repo = Repo::open(&r1).unwrap();
+                b1.wait();
+                repo.delete_note(&i1).is_ok()
+            });
+            let (r2, b2, i2) = (root.clone(), bar, id.clone());
+            let editor = std::thread::spawn(move || {
+                let repo = Repo::open(&r2).unwrap();
+                b2.wait();
+                let opts = EditNoteOptions {
+                    append: Some("zzwq"),
+                    ..Default::default()
+                };
+                repo.edit_note(&i2, opts).is_ok()
+            });
+            let deleted = deleter.join().unwrap();
+            let edited = editor.join().unwrap();
+            if deleted && edited && base.join(format!(".zettel/{id}.md")).exists() {
+                back += 1;
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(back, 0, "deleted notes came back");
     }
 }
